@@ -6,30 +6,73 @@ import glob
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'assignment1 data')
 
 def load_sales_data():
-    """Load sales data"""
+    """Load and normalize sales data."""
     sales_files = glob.glob(os.path.join(DATA_DIR, 'sales_*.csv'))
     dfs = []
+    
+    TARGET_COLS = {
+        'Transaction Date': ['Transaction Date', 'Order Charged Date', 'Date'],
+        'Charged Amount': ['Amount (Merchant Currency)', 'Charged Amount'],
+        'Country of Buyer': ['Buyer Country', 'Country of Buyer'],
+        'Product ID': ['Product id', 'Product ID'],
+        'Transaction Type': ['Transaction Type', 'Financial Status'],
+        'Sku Id': ['Sku Id', 'SKU ID']
+    }
+
     for file in sales_files:
-        df = pd.read_csv(file)
-        dfs.append(df)
+        try:
+            # Try different encodings due to some files having different formats
+            try:
+                df = pd.read_csv(file, encoding='utf-8')
+            except UnicodeError:
+                df = pd.read_csv(file, encoding='utf-16')
+                
+            # Normalize Columns
+            found_cols = {}
+            for target, alternatives in TARGET_COLS.items():
+                for alt in alternatives:
+                    if alt in df.columns:
+                        found_cols[alt] = target
+                        break
+            
+            # Rename what we found
+            df = df.rename(columns=found_cols)
+            
+            # Check for essential columns 
+            # we can survive without SKU if needed, but need Date/Amount/ID
+            essentials = ['Transaction Date', 'Charged Amount', 'Product ID']
+            if not set(essentials).issubset(df.columns):
+                print(f"Skipping {os.path.basename(file)}: Missing essential columns.")
+                continue
+
+            # Standardize transaction type
+            if 'Transaction Type' in df.columns:
+                 df['Transaction Type'] = df['Transaction Type'].replace({'Charged': 'Charge'})
+
+            dfs.append(df)
+
+        except Exception as e:
+            print(f"Error reading {file}: {e}")
     
     if not dfs:
         return pd.DataFrame()
 
     full_sales_df = pd.concat(dfs, ignore_index=True)
 
-    # Filter for the specific product id
-    ddfive_sales = full_sales_df[full_sales_df['Product Title'].str.contains('Complete Reference for Dungeons and Dragons' , na=False) | (full_sales_df['Product id'] == 'com.vansteinengroentjes.apps.ddfive')]
+    # We only care about this target app id so we filter for it
+    target_app_id = 'com.vansteinengroentjes.apps.ddfive'
+    ddfive_sales = full_sales_df[full_sales_df['Product ID'] == target_app_id].copy()
     
-    # Check if entries actually exist
-    if 'Transaction Date' in ddfive_sales.columns:
-        ddfive_sales['Transaction Date'] = pd.to_datetime(ddfive_sales['Transaction Date'])
-    elif 'Date' in ddfive_sales.columns:
-         ddfive_sales['Transaction Date'] = pd.to_datetime(ddfive_sales['Date'])
-
-    # Only process charges
+    # We are only looking for charge, and we can get this from 
+    # the previously standardized transaction type
     if 'Transaction Type' in ddfive_sales.columns:
         ddfive_sales = ddfive_sales[ddfive_sales['Transaction Type'] == 'Charge']
+
+    ddfive_sales['Transaction Date'] = pd.to_datetime(ddfive_sales['Transaction Date'],format='mixed', dayfirst=False) # Using a mixed approach because pd defaults to expecting m d, y but sometimes the csv uses ISO format
+    ddfive_sales['Charged Amount'] = pd.to_numeric(ddfive_sales['Charged Amount'], errors='coerce').fillna(0)
+    
+    if 'Sku Id' in ddfive_sales.columns:
+        ddfive_sales['Sku Id'] = ddfive_sales['Sku Id'].fillna('unknown')
 
     return ddfive_sales
 
@@ -114,7 +157,7 @@ if __name__ == "__main__":
     print(f"Sales Data Loaded: {len(sales)} records")
     print(sales.head())
     print("Amount of sales: ", sales.shape[0])
-
+    #exit(0)
     print("\nLoading Crashes Data...")
     crashes = load_crashes_data()
     print(f"Crashes Data Loaded: {len(crashes)} records")
